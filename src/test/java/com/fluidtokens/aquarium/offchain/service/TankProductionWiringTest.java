@@ -59,6 +59,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
@@ -147,9 +148,104 @@ class TankProductionWiringTest {
             // (ScheduledTransactionService sets ignoreScriptCostEvaluationError(dumpCbor), false outside
             // dump mode — pinned by aFailedEvaluationIsNeverSubmittedByTheTankCycle below).
             return ScheduledTransactionService.balanceTankTx(bean.compose(tx), tank, collateral, operator,
-                            supplier, slot, firstValidSlot)
+                            supplier, slot, slot, firstValidSlot)
                     .ignoreScriptCostEvaluationError(false);
         }
+
+        /** The same call, at a wall clock and an anchor of the caller's choosing. */
+        QuickTxBuilder.TxContext balancedAt(long wallClockSlot, long anchorSlot) {
+            return ScheduledTransactionService.balanceTankTx(bean.compose(tx), tank, collateral, operator,
+                            supplier, wallClockSlot, anchorSlot, firstValidSlot)
+                    .ignoreScriptCostEvaluationError(false);
+        }
+    }
+
+    // ---- FAB-261: the lower bound is anchored to the last committed block, not the wall clock -----
+
+    /**
+     * ⛔ FAB-261: a node validates a transaction at the slot after the last block it applied and REFUSES
+     * ({@code OutsideValidityIntervalUTxO}) one whose lower bound is later than that — it does not hold
+     * it. Here the tip is 60 s behind the wall clock (an ordinary mainnet block gap) and the tank fell due
+     * an hour ago: the deserialised body's lower bound must not be after the tip, while the upper bound
+     * stays wall clock + 180.
+     */
+    @Test
+    void theLowerBoundIsNeverAheadOfTheLastCommittedBlock() throws Exception {
+        Rig rig = rig(Ordering.WALLET_FIRST, Mode.NORMAL, new BFBackendService(UNREACHABLE_BLOCKFROST, "dummy"));
+        long wallClockSlot = rig.firstValidSlot() + 3600;
+        long tip = wallClockSlot - 60;
+
+        long anchor = ScheduledTransactionService.anchorSlot(wallClockSlot, tip);
+
+        Transaction shipped = Transaction.deserialize(
+                rig.balancedAt(wallClockSlot, anchor).withTxEvaluator(rig.scalus()).build().serialize());
+
+        long lowerBound = shipped.getBody().getValidityStartInterval();
+        assertTrue(lowerBound <= tip, "the lower bound is slot " + lowerBound + ", " + (lowerBound - tip)
+                + " slots AFTER the last committed block " + tip + " — every node at that tip refuses it "
+                + "OutsideValidityIntervalUTxO");
+        assertEquals(wallClockSlot + 180, shipped.getBody().getTtl(),
+                "the upper bound stays wall clock + 180");
+        assertTrue(rig.scalus().evaluateTx(shipped.serialize()).isSuccessful(),
+                "the tip-anchored transaction must still satisfy the tank validator");
+    }
+
+    /**
+     * FAB-261: before the first committed block the listener reports zero ("unknown"), and the bounds are
+     * exactly the wall-clock ones they always were: wall clock − 30 and wall clock + 180.
+     */
+    @Test
+    void withNoCommittedBlockYetTheBoundsStayOnTheWallClock() throws Exception {
+        Rig rig = rig(Ordering.WALLET_FIRST, Mode.NORMAL, new BFBackendService(UNREACHABLE_BLOCKFROST, "dummy"));
+        long wallClockSlot = rig.firstValidSlot() + 3600;
+        long anchor = ScheduledTransactionService.anchorSlot(wallClockSlot, 0L);
+
+        Transaction shipped = Transaction.deserialize(
+                rig.balancedAt(wallClockSlot, anchor).withTxEvaluator(rig.scalus()).build().serialize());
+
+        assertEquals(wallClockSlot - 30, shipped.getBody().getValidityStartInterval(),
+                "with no committed block the lower bound is wall clock − 30, as before");
+        assertEquals(wallClockSlot + 180, shipped.getBody().getTtl(),
+                "the upper bound stays wall clock + 180");
+    }
+
+    /**
+     * ⛔ FAB-261: the guard follows the bound. A tank whose first valid slot is after the last committed
+     * block cannot be valid at the tip yet, however long ago it fell due by the wall clock, so the cycle
+     * must not build it — the bean's evaluator is never reached and nothing is submitted. Positive
+     * control: the same cycle with the tip AT the first valid slot builds and submits it.
+     */
+    @Test
+    void aTankNotYetValidAtTheLastCommittedBlockIsNotBuilt() throws Exception {
+        long firstValidSlot = fixtureFirstValidSlot();
+
+        TransactionService ahead = succeedingTransactionService();
+        new Cycle(ahead, null, firstValidSlot - 1).run();
+        verify(ahead, never()).evaluateTx(any(byte[].class));
+        verify(ahead, never()).submitTransaction(any(byte[].class));
+
+        TransactionService atTip = succeedingTransactionService();
+        new Cycle(atTip, null, firstValidSlot).run();
+        verify(atTip, atLeastOnce()).evaluateTx(any(byte[].class));
+        verify(atTip, times(1)).submitTransaction(any(byte[].class));
+    }
+
+    private static TransactionService succeedingTransactionService() throws Exception {
+        TransactionService transactionService = mock(TransactionService.class);
+        when(transactionService.evaluateTx(any(byte[].class))).thenReturn(Result.<List<EvaluationResult>>success("ok").withValue(List.of(
+                EvaluationResult.builder().redeemerTag(RedeemerTag.Spend).index(0)
+                        .exUnits(ExUnits.builder().mem(BigInteger.valueOf(500_000L))
+                                .steps(BigInteger.valueOf(200_000_000L)).build())
+                        .build())));
+        when(transactionService.submitTransaction(any(byte[].class))).thenReturn(Result.<String>success("submitted"));
+        return transactionService;
+    }
+
+    /** The fixture tank's first valid slot, derived with the converters and the call production uses. */
+    private static long fixtureFirstValidSlot() throws Exception {
+        CardanoConverters converters = ClasspathConversionsFactory.createConverters(NetworkType.MAINNET);
+        var tankDatum = new DatumTankConverter().deserialize(fixture().get("tank").get("inline_datum").asText());
+        return ScheduledTransactionService.firstValidSlot(tankDatum.getExecutiontime(), converters.time()::toSlot);
     }
 
     // ---- (a) fail-closed with the bean's own evaluator -------------------------------------------
@@ -423,12 +519,19 @@ class TankProductionWiringTest {
             this(transactionService, null);
         }
 
+        Cycle(TransactionService transactionService, TransactionEvaluator evaluator) throws Exception {
+            this(transactionService, evaluator, 0L);
+        }
+
         /**
          * @param evaluator what the bean's processor slot and the processor are both handed; {@code null}
          *                  means the production evaluator bean over the mocked backend (FAB-38), one
          *                  instance shared by the two, exactly as the container shares it.
+         * @param lastCommittedSlot what the listener reports as the last committed block; {@code 0} is
+         *                  "unknown", as before the first block, and leaves the cycle on the wall clock.
          */
-        Cycle(TransactionService transactionService, TransactionEvaluator evaluator) throws Exception {
+        Cycle(TransactionService transactionService, TransactionEvaluator evaluator, long lastCommittedSlot)
+                throws Exception {
             JsonNode fx = fixture();
             ProtocolParams params = protocolParams(fx.get("protocol_params"));
             CardanoConverters converters = ClasspathConversionsFactory.createConverters(NetworkType.MAINNET);
@@ -489,6 +592,7 @@ class TankProductionWiringTest {
             when(appUtxoService.listWalletUtxo()).thenReturn(wallet);
             BlockEventListener blockEventListener = mock(BlockEventListener.class);
             when(blockEventListener.getIsSyncing()).thenReturn(new AtomicBoolean(false));
+            when(blockEventListener.getLastCommittedSlot()).thenReturn(new AtomicLong(lastCommittedSlot));
             TankContractService tankContract = mock(TankContractService.class);
             when(tankContract.getScriptHashHex()).thenReturn(TANK_SCRIPT_HASH);
             AppConfig.Network network = new AppConfig.Network();
