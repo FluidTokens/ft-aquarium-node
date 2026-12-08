@@ -408,11 +408,14 @@ public class ScheduledTransactionService {
 
                 var now = LocalDateTime.now(ZoneOffset.UTC);
                 var slot = cardanoConverters.time().toSlot(now);
+                var anchor = anchorSlot(slot, blockEventListener.getLastCommittedSlot().get());
                 var firstValidSlot = firstValidSlot(tankDatum.getExecutiontime(),
                         cardanoConverters.time()::toSlot);
-                if (firstValidSlot > slot) {
-                    // Due by the wall clock but not yet by the slot the validator will see — the
-                    // transaction could not be valid before its own lower bound. Next cycle.
+                if (firstValidSlot > anchor) {
+                    // Due by the wall clock but not yet at the last committed block. A node validates
+                    // at the slot after the last block it applied, and this tank's lower bound is
+                    // clamped up to its first valid slot, which is past that block. Wait for a block
+                    // at or after it. Next cycle.
                     walletPool.addFirst(walletUtxo);
                     continue;
                 }
@@ -459,7 +462,7 @@ public class ScheduledTransactionService {
                 // evaluation-error policy, and the structural verifier, which needs datum-derived
                 // arguments the caller already holds.
                 var context = balanceTankTx(composed, tankPaymentUtxo, collateralUtxo,
-                                account.baseAddress(), utxoSupplier, slot, firstValidSlot)
+                                account.baseAddress(), utxoSupplier, slot, anchor, firstValidSlot)
                         .withSigner(SignerProviders.signerFrom(account))
                         .withSigner(SignerProviders.stakeKeySignerFrom(account))
                         .ignoreScriptCostEvaluationError(dumpCbor)
@@ -764,7 +767,8 @@ public class ScheduledTransactionService {
                                                   Utxo collateralUtxo,
                                                   String operatorAddress,
                                                   UtxoSupplier referenceScriptSafeSupplier,
-                                                  long slot,
+                                                  long wallClockSlot,
+                                                  long anchorSlot,
                                                   long firstValidSlot) {
         return context
                 .withUtxoSelectionStrategy(
@@ -799,8 +803,15 @@ public class ScheduledTransactionService {
                 // {"ScriptFailures":{}}.
                 // By the next cycle another operator had executed it (2026-09-23, tank 8f894e3b…#0,
                 // taken at 08:10:50 by tx 986504f8… with a lower bound of 08:10:03).
-                .validFrom(Math.max(slot - 30, firstValidSlot))
-                .validTo(slot + 180)
+                // ⛔ AND NEVER AFTER THE LAST COMMITTED BLOCK (FAB-261). A node validates at the slot
+                // after the last block it applied and REFUSES (OutsideValidityIntervalUTxO) a lower
+                // bound later than that; it does not hold the transaction. Mainnet block gaps of 60s
+                // and more are common, so the wall clock minus 30s sits past the tip after any gap
+                // over 30s. The bound is therefore taken from anchorSlot (min of wall clock and the
+                // last committed block), as LiquidationExecutor.windowAnchorMillis does; the upper
+                // bound stays on the wall clock.
+                .validFrom(Math.max(anchorSlot - 30, firstValidSlot))
+                .validTo(wallClockSlot + 180)
                 .feePayer(operatorAddress)
                 .withCollateralInputs(TransactionInput.builder()
                         .transactionId(collateralUtxo.getTxHash())
@@ -808,6 +819,17 @@ public class ScheduledTransactionService {
                         .build())
                 .collateralPayer(operatorAddress)
                 .mergeOutputs(false);
+    }
+
+    /**
+     * The slot a tank transaction's lower bound and due-check are anchored to: the earlier of the wall
+     * clock and the last committed block, since a node validates at the slot after the last block it
+     * applied and refuses a lower bound later than that. A {@code lastCommittedSlot} of zero or less
+     * means "no block yet" and falls back to the wall clock (FAB-261; the sibling is
+     * {@code LiquidationExecutor.windowAnchorMillis}).
+     */
+    static long anchorSlot(long wallClockSlot, long lastCommittedSlot) {
+        return lastCommittedSlot <= 0 ? wallClockSlot : Math.min(wallClockSlot, lastCommittedSlot);
     }
 
     /**
