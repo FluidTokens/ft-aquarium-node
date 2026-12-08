@@ -44,6 +44,7 @@ import org.cardanofoundation.conversions.CardanoConverters;
 import org.cardanofoundation.conversions.ClasspathConversionsFactory;
 import org.cardanofoundation.conversions.domain.NetworkType;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 
 import java.io.InputStream;
 import java.math.BigDecimal;
@@ -228,6 +229,37 @@ class TankProductionWiringTest {
         new Cycle(atTip, null, firstValidSlot).run();
         verify(atTip, atLeastOnce()).evaluateTx(any(byte[].class));
         verify(atTip, times(1)).submitTransaction(any(byte[].class));
+    }
+
+    /**
+     * ⛔ FAB-261: the processor's own call into {@code balanceTankTx}, not the rig's. The real cycle runs
+     * with the last committed block 60 slots behind the wall clock, and the bytes it SUBMITS are
+     * deserialised: the lower bound is the tip − 30 and the upper bound is the cycle's wall clock + 180.
+     * Passing the wall clock as the anchor, or the anchor as the wall clock, fails one of the two.
+     */
+    @Test
+    void theCycleSubmitsATransactionAnchoredToTheLastCommittedBlock() throws Exception {
+        CardanoConverters converters = ClasspathConversionsFactory.createConverters(NetworkType.MAINNET);
+        long wallClockBefore = converters.time().toSlot(java.time.LocalDateTime.now(ZoneOffset.UTC));
+        long tip = wallClockBefore - 60;
+        assertTrue(tip >= fixtureFirstValidSlot(), "the fixture tank must be valid at the tip for this to build");
+
+        TransactionService transactionService = succeedingTransactionService();
+        new Cycle(transactionService, null, tip).run();
+        long wallClockAfter = converters.time().toSlot(java.time.LocalDateTime.now(ZoneOffset.UTC));
+
+        ArgumentCaptor<byte[]> submitted = ArgumentCaptor.forClass(byte[].class);
+        verify(transactionService, times(1)).submitTransaction(submitted.capture());
+        Transaction shipped = Transaction.deserialize(submitted.getValue());
+
+        assertEquals(tip - 30, shipped.getBody().getValidityStartInterval(),
+                "the submitted lower bound must be the last committed block − 30, never the wall clock's");
+        long ttl = shipped.getBody().getTtl();
+        assertTrue(ttl > tip + 180, "the submitted upper bound " + ttl + " is anchored to the tip " + tip
+                + ", not the wall clock");
+        assertTrue(ttl >= wallClockBefore + 180 && ttl <= wallClockAfter + 180,
+                "the submitted upper bound " + ttl + " must be the cycle's wall clock + 180, within ["
+                        + (wallClockBefore + 180) + ", " + (wallClockAfter + 180) + "]");
     }
 
     private static TransactionService succeedingTransactionService() throws Exception {

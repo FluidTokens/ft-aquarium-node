@@ -35,11 +35,12 @@ class TankLowerBoundAnchorTest {
     }
 
     @Test
-    void aTankFirstValidAfterTheTipButBeforeTheWallClockIsNotYetDue() {
+    void aSlotBetweenTheTipAndTheWallClockLiesAfterTheAnchor() {
         long tip = WALL_CLOCK - 60;
-        long firstValidSlot = tip + 10;
-        assertTrue(firstValidSlot > ScheduledTransactionService.anchorSlot(WALL_CLOCK, tip),
-                "the cycle skips a tank whose first valid slot is after the anchor");
-        assertTrue(firstValidSlot <= WALL_CLOCK, "while the wall clock alone would have built it");
+        long between = tip + 10;
+        assertTrue(between > ScheduledTransactionService.anchorSlot(WALL_CLOCK, tip),
+                "with the tip behind the wall clock, a slot after the tip is after the anchor");
+        assertTrue(between <= ScheduledTransactionService.anchorSlot(WALL_CLOCK, 0L),
+                "while with no committed block the same slot is not after the anchor");
     }
 }

@@ -412,9 +412,10 @@ public class ScheduledTransactionService {
                 var firstValidSlot = firstValidSlot(tankDatum.getExecutiontime(),
                         cardanoConverters.time()::toSlot);
                 if (firstValidSlot > anchor) {
-                    // Due by the wall clock but not yet at the last committed block — the slot a node
-                    // validates at — so the lower bound would sit past the tip and the transaction
-                    // would be refused. Next cycle.
+                    // Due by the wall clock but not yet at the last committed block. A node validates
+                    // at the slot after the last block it applied, and this tank's lower bound is
+                    // clamped up to its first valid slot, which is past that block. Wait for a block
+                    // at or after it. Next cycle.
                     walletPool.addFirst(walletUtxo);
                     continue;
                 }
@@ -821,20 +822,21 @@ public class ScheduledTransactionService {
     }
 
     /**
-     * The first slot whose start lies STRICTLY AFTER the tank's execution time — the earliest
-     * validity lower bound the tank validator accepts. Truncating to the second before adding one
-     * keeps it strict for execution times carrying milliseconds too.
-     */
-    /**
      * The slot a tank transaction's lower bound and due-check are anchored to: the earlier of the wall
-     * clock and the last committed block, since a node validates at its tip and refuses a lower bound
-     * past it. A {@code lastCommittedSlot} of zero or less means "no block yet" and falls back to the
-     * wall clock (FAB-261; the sibling is {@code LiquidationExecutor.windowAnchorMillis}).
+     * clock and the last committed block, since a node validates at the slot after the last block it
+     * applied and refuses a lower bound later than that. A {@code lastCommittedSlot} of zero or less
+     * means "no block yet" and falls back to the wall clock (FAB-261; the sibling is
+     * {@code LiquidationExecutor.windowAnchorMillis}).
      */
     static long anchorSlot(long wallClockSlot, long lastCommittedSlot) {
         return lastCommittedSlot <= 0 ? wallClockSlot : Math.min(wallClockSlot, lastCommittedSlot);
     }
 
+    /**
+     * The first slot whose start lies STRICTLY AFTER the tank's execution time — the earliest
+     * validity lower bound the tank validator accepts. Truncating to the second before adding one
+     * keeps it strict for execution times carrying milliseconds too.
+     */
     static long firstValidSlot(java.math.BigInteger executionTimeMillis,
                                java.util.function.ToLongFunction<LocalDateTime> toSlot) {
         return toSlot.applyAsLong(LocalDateTime.ofInstant(
