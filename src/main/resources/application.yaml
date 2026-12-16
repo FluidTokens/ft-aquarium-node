@@ -567,8 +567,12 @@ scheduling:
     # AddressUtil now refuses the datum that produced it.
     dump-cbor: ${SCHEDULING_TRANSACTION_PROCESSOR_DUMP_CBOR:false}
 
+# Any API in Blockfrost's format: the node sends the key as the `project_id` header to `url`.
+# ⚠ Blockfrost itself closes Mainnet on 2027-01-31 (Preprod 2026-12-30, Preview closed 2026-12-15).
+# Demeter and Gero Nexus serve the same API: set BLOCKFROST_URL and BLOCKFROST_KEY to one of them,
+# see docs/upgrading.md §1.4.
 blockfrost:
-  url: https://cardano-mainnet.blockfrost.io/api/v0/
+  url: ${BLOCKFROST_URL:https://cardano-mainnet.blockfrost.io/api/v0/}
   key: ""
   timeout:
     connect-seconds: ${BLOCKFROST_TIMEOUT_CONNECT_SECONDS:5}
@@ -859,7 +863,8 @@ loans:
     pool-address: ""
 
 blockfrost:
-  url: https://cardano-preview.blockfrost.io/api/v0/
+  # Blockfrost's own Preview closed on 2026-12-15: set BLOCKFROST_URL to a provider that serves preview.
+  url: ${BLOCKFROST_URL:https://cardano-preview.blockfrost.io/api/v0/}
   key: ""
 
 store:

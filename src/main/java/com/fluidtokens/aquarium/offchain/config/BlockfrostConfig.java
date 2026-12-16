@@ -29,6 +29,11 @@ public class BlockfrostConfig {
             @Value("${blockfrost.timeout.submission-call-seconds:30}") long submissionSeconds,
             @Value("${wallet-coordinator.pass-timeout-seconds:120}") long passSeconds) {
         log.info("INIT - Using BF url: {}", blockfrostUrl);
+        if (blockfrostUrl.contains(".blockfrost.io")) {
+            log.warn("Blockfrost is shutting down: Preview closed 2026-12-15, Preprod closes 2026-12-30, "
+                    + "Mainnet 2027-01-31. Point BLOCKFROST_URL, and its key, at Demeter or Gero Nexus, "
+                    + "which serve the same API: docs/upgrading.md §1.4");
+        }
         return new BoundedBFBackendService(blockfrostUrl, blockfrostKey,
                 connectSeconds, readSeconds, writeSeconds,
                 discoverySeconds, evaluationSeconds, submissionSeconds, passSeconds);

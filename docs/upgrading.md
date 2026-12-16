@@ -26,10 +26,11 @@ error.
 | You changed `sync-start-*` | §3 — on an existing database this **does nothing** by itself | ⛔ **wiped, or no effect** |
 | Upgrading to the release that **indexes the Minswap V2 pools** (FAB-137) | §1.1 — wipe **including the cursor**, re-sync from `sync-start` | ⛔ **wiped** |
 | You changed `WALLET_ACCOUNT_INDEX` | §9 — restart, then re-sync **or** one self-send | ⛔ **wiped, or a self-send** |
+| ⚠ **Blockfrost is shutting down** — Mainnet closes **2027-01-31** | [§1.4](#14--blockfrost-is-shutting-down-switch-to-demeter-or-gero-nexus) — set `BLOCKFROST_URL` and `BLOCKFROST_KEY` to Demeter or Gero Nexus, `docker compose up -d`. No new image needed | untouched |
 
 The first row comes before every other: a node upgrading from Yaci Store 0.1.7 meets §1.3's refusal
 whichever other row it reads. The next six are ordinary on a node already on Yaci Store 2.0.7. The
-others are the subject of this guide (§4, §4.8, §4.9, §3, §1.1, §9).
+others are the subject of this guide (§4, §4.8, §4.9, §3, §1.1, §9, §1.4).
 
 ### The 2026-11 release, as one upgrade
 
@@ -144,6 +145,64 @@ loop. (This is read from Yaci 2.0.7's code, not run.)
 The wipe also drops the node's token-metadata cache (tickers, names and decimals). Only a node with the
 readiness UI on (`LOANS_UI_ENABLED=true`) uses it, and there it refills from the token registry as the
 page looks each token up. A node with the UI off never reads or writes it.
+
+### 1.4 ⚠ Blockfrost is shutting down: switch to Demeter or Gero Nexus
+
+[Blockfrost announced on 2026-12-01](https://blog.blockfrost.io/blockfrost-is-shutting-down/) that
+it is closing, one network at a time:
+
+| network | closes |
+|---|---|
+| Preview | 2026-12-15 (closed) |
+| Preprod | 2026-12-30 |
+| **Mainnet** | **2027-01-31** |
+
+Every node uses Blockfrost's API to evaluate and submit its transactions and for its discovery reads.
+After that date, a node still pointed at `cardano-mainnet.blockfrost.io` keeps indexing but cannot
+send a single transaction.
+
+**The node needs Blockfrost's API format, not Blockfrost the company.** Two providers serve the same
+paths and responses, and take the key in the same `project_id` header. Switching is therefore two
+lines in `.env`: no new image, no database change, no code. **Pick whichever you prefer.** The node
+treats them the same way.
+
+| | [Demeter](https://demeter.run/docs/blockfrost) (TxPipe) | [Gero Nexus](https://nexus.gerowallet.io/docs/blockfrost-compatibility) |
+|---|---|---|
+| `BLOCKFROST_URL` on mainnet | `https://cardano-mainnet.blockfrost-m1.dmtr.host/api/v0/` | `https://nexus.gerowallet.io/api/v0/` |
+| `BLOCKFROST_KEY` | the API key of a **Blockfrost port** you create at [console.demeter.run](https://console.demeter.run) for mainnet | an `nxs_` key you create for mainnet |
+| one key per network | yes: preprod is `https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0/` with a preprod port's key | yes: the URL stays the same and the key picks the network |
+| note | the migration Blockfrost itself recommends | no free plan |
+
+Check each provider's plans yourself: Blockfrost's free plan has no equivalent to assume. The
+`Blockfrost calls discovery …, evaluate …, submit …` part of each wallet-pipeline pass line shows
+how many calls your node makes.
+
+```bash
+cd docker
+# in .env — Demeter, for example:
+#   BLOCKFROST_URL=https://cardano-mainnet.blockfrost-m1.dmtr.host/api/v0/
+#   BLOCKFROST_KEY=<the port's key>
+docker compose up -d          # not `restart`: only `up` re-reads .env into the container
+docker compose logs aquarium-node | grep 'Using BF url'
+```
+
+The log line must name the new URL. Then check the key against that URL, from the host:
+
+```bash
+set -a; . ./.env; set +a
+curl -s -H "project_id: $BLOCKFROST_KEY" "${BLOCKFROST_URL%/}/blocks/latest" | jq '{slot, height}'
+```
+
+A recent slot means the URL and key match. A `401` or `403` means the key is wrong, or belongs to
+another network.
+
+**Older images.** `BLOCKFROST_URL` also works on images from before this note. Spring reads the
+environment variable over the shipped `blockfrost.url`, and the shipped Compose file passes the
+whole `.env` to the node. You do not have to upgrade the image to switch. This release only makes
+the setting explicit and logs a warning at startup while the URL still points at `blockfrost.io`.
+
+**The `BLOCKFROST_` names stay.** They name the API format the node speaks, so an existing `.env`
+keeps working. The `BLOCKFROST_TIMEOUT_*` deadlines apply to whichever provider the URL names.
 
 ---
 
