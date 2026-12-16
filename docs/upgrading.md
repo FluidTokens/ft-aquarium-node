@@ -171,7 +171,22 @@ treats them the same way.
 | `BLOCKFROST_URL` on mainnet | `https://cardano-mainnet.blockfrost-m1.dmtr.host/api/v0/` | `https://nexus.gerowallet.io/api/v0/` |
 | `BLOCKFROST_KEY` | the API key of a **Blockfrost port** you create at [console.demeter.run](https://console.demeter.run) for mainnet | an `nxs_` key you create for mainnet |
 | one key per network | yes: preprod is `https://cardano-preprod.blockfrost-m1.dmtr.host/api/v0/` with a preprod port's key | yes: the URL stays the same and the key picks the network |
+| a rejected submission reads | as on Blockfrost (cardano-submit-api wording) | in Ogmios v6 wording (JSON-RPC error) — see below |
 | note | the migration Blockfrost itself recommends | no free plan |
+
+Both were checked on mainnet on 2026-12-16, against every endpoint the node calls:
+`/tx/submit`, `/utils/txs/evaluate`, `/addresses/{address}/utxos`, `/txs/{hash}/utxos` (including
+`consumed_by_tx`), `/txs/{hash}/cbor`, `/epochs/latest/parameters`, `/scripts/{hash}`,
+`/scripts/{hash}/cbor` and `/blocks/latest`. Each provider gave the same answers as the other. Script
+evaluation came back in Blockfrost's format from both.
+
+**One difference, on Gero Nexus only: the wording of a rejected submission.** Nothing in the node
+decides an outcome from that text, so every transaction is handled the same way. Two side effects
+read it, and on Nexus they do not fire:
+
+- the `OutsideValidityInterval` rejection counter (a metric) stays at zero;
+- a `PPViewHashesDontMatch` or `FeeTooSmallUTxO` rejection does not bring the protocol-parameters
+  refresh forward. The parameters are still refreshed every epoch, as on every provider.
 
 Check each provider's plans yourself: Blockfrost's free plan has no equivalent to assume. The
 `Blockfrost calls discovery …, evaluate …, submit …` part of each wallet-pipeline pass line shows
