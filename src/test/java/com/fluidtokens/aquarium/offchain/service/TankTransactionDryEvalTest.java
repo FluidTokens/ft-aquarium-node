@@ -282,7 +282,7 @@ class TankTransactionDryEvalTest {
                         new QuickTxBuilder(utxoSupplier, paramsSupplier,
                                 (com.bloxbean.cardano.client.api.ScriptSupplier) sh -> Optional.of(validator),
                                 (com.bloxbean.cardano.client.api.TransactionProcessor) null).compose(tx),
-                        tank, collateral, operator, utxoSupplier, slot, Long.MIN_VALUE)
+                        tank, collateral, operator, utxoSupplier, slot, slot, Long.MIN_VALUE)
                 .withTxEvaluator(evaluator).ignoreScriptCostEvaluationError(false).build(),
                 "a validity lower bound 28s BEFORE the execution time must be refused by the validator");
         System.out.println("negative control refused as expected: " + unclamped.getMessage());
@@ -306,7 +306,7 @@ class TankTransactionDryEvalTest {
                                 (com.bloxbean.cardano.client.api.ScriptSupplier) sh -> Optional.of(validator),
                                 (com.bloxbean.cardano.client.api.TransactionProcessor) null)
                                 .compose(tx),
-                        tank, collateral, operator, utxoSupplier, slot, firstValidSlot)
+                        tank, collateral, operator, utxoSupplier, slot, slot, firstValidSlot)
                 .withTxEvaluator(evaluator)
                 // ⛔ FALSE. Left true — its default — a failed evaluation is swallowed and the build
                 // ships PLACEHOLDER ex-units, so this test would go green on exactly the defect it
