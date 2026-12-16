@@ -19,7 +19,9 @@ monthly from the fees generated.
 
 - **30,000 $FLDT**, delegated to the node (held in a separate wallet — see the deployment guide)
 - **Docker** with the Compose plugin
-- A **Cardano relay** to connect to, and a **Blockfrost** project key
+- A **Cardano relay** to connect to, and a key for a **Blockfrost-compatible API**: [Demeter](https://demeter.run/docs/blockfrost)
+  or [Gero Nexus](https://nexus.gerowallet.io/docs/blockfrost-compatibility). Blockfrost itself closes
+  Mainnet on 2027-01-31: see [docs/upgrading.md §1.4](docs/upgrading.md#14--blockfrost-is-shutting-down-switch-to-demeter-or-gero-nexus)
 - A **dedicated wallet mnemonic**, used for nothing else
 - RAM and disk: the shipped Compose file caps the node at **4 GB**. Disk is dominated by Postgres
   and depends on how far back you sync — watch it during the first sync rather than trusting a
@@ -79,7 +81,7 @@ through an SSH tunnel or a private network — [docs/deploying.md](docs/deployin
 The node needs two things beside itself: a **Cardano relay** for the chain feed, and a **Postgres**
 database it owns. It also talks to:
 
-- **Blockfrost**, for reads (the discovery reads [below](#blockfrost-call-deadlines), and an oracle
+- **A Blockfrost-compatible API** (Demeter or Gero Nexus, set by `BLOCKFROST_URL`), for reads (the discovery reads [below](#blockfrost-call-deadlines), and an oracle
   output's liveness when the index does not know it), for script evaluation, and for transaction
   submission.
 - **FluidTokens' oracle API** (`api.fluidtokens.com/get-oracle-tokens` on mainnet), polled for the
@@ -98,7 +100,7 @@ flowchart TB
     relay["Cardano relay<br/><i>yours or any reachable</i>"]
     oracle["FluidTokens<br/>oracle API"]
     stream["FluidTokens<br/>oracle stream<br/><i>WebSocket</i>"]
-    bf["Blockfrost<br/><i>reads · evaluation · submission</i>"]
+    bf["Blockfrost API<br/><i>Demeter or Gero Nexus</i><br/><i>reads · evaluation · submission</i>"]
     minswap["Minswap V2"]
     gh["GitHub API<br/><i>daily version check</i>"]
     registry["Cardano token registry<br/><i>UI only</i>"]

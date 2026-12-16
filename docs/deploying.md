@@ -21,7 +21,7 @@ docker compose up -d
 docker compose logs -f aquarium-node
 ```
 
-**Six values**, plus one optional one: your relay host and port, a Blockfrost key, a dedicated wallet mnemonic,
+**Six values**, plus one optional one: your relay host and port, a Blockfrost API key (with its URL — see §1), a dedicated wallet mnemonic,
 a database password, and the image version to pin. Everything else has a working default.
 
 **You never set a contract address, a script hash or a sync start point.** Those ship inside the
@@ -40,7 +40,7 @@ node** — it indexes, serves `/healthcheck`, and touches no funds.
 |---|---|
 | Docker with the Compose plugin | `docker compose version` should print v2.x |
 | A **Cardano relay** to connect to | local node, or any reachable relay. This is the chain feed |
-| A **Blockfrost project key** | the free plan is sufficient. This is how transactions are submitted |
+| A key for a **Blockfrost-compatible API** | [Demeter](https://demeter.run/docs/blockfrost) or [Gero Nexus](https://nexus.gerowallet.io/docs/blockfrost-compatibility), whichever you prefer. This is how transactions are evaluated and submitted. ⚠ Blockfrost itself is shutting down (Mainnet closes 2027-01-31): do not start a new node on it. URLs and keys: [upgrading.md §1.4](upgrading.md#14--blockfrost-is-shutting-down-switch-to-demeter-or-gero-nexus) |
 | A **dedicated wallet mnemonic** | see §2. Never an existing wallet |
 | **30,000 FLDT** | delegated to the node, to be allowed to process scheduled transactions |
 | RAM and disk | the shipped Compose file caps the node at **4 GB** (`AQUARIUM_MEM_LIMIT`). Postgres grows with how far back you sync; we do not publish a measured disk figure, so watch it on the first sync rather than trusting a number |
@@ -211,7 +211,8 @@ Copied from `.env.example`, which contains **only** what you must set, plus the 
 | variable | what it is |
 |---|---|
 | `STORE_CARDANO_HOST`, `STORE_CARDANO_PORT` | your Cardano relay — the chain feed |
-| `BLOCKFROST_KEY` | your Blockfrost project key — how transactions are submitted |
+| `BLOCKFROST_URL` | the Blockfrost-compatible API to use: `https://cardano-mainnet.blockfrost-m1.dmtr.host/api/v0/` (Demeter) or `https://nexus.gerowallet.io/api/v0/` (Gero Nexus). Unset, it is Blockfrost's own mainnet URL, which stops working on 2027-01-31 |
+| `BLOCKFROST_KEY` | the key for that URL: a Demeter Blockfrost port's key, or a Gero Nexus `nxs_` key — how transactions are evaluated and submitted |
 | `WALLET_MNEMONIC` | the dedicated wallet from §2 |
 | `WALLET_ACCOUNT_INDEX` | *optional* — which account of that mnemonic (the "Account #N" a wallet app like Eternl shows). Blank = the first account. Each account has its **own stake key**: delegate the 30,000 FLDT to the one you pick. At startup the node logs `account index N, address …, stake address …` — check both against the wallet app |
 | `DB_USERNAME`, `DB_PASSWORD` | credentials for the bundled Postgres. Pick a real password |
@@ -1031,7 +1032,7 @@ If you must (§4c), verify it first rather than trusting a value someone pasted 
 
 ```bash
 curl -s -H "project_id: $BLOCKFROST_KEY" \
-  "https://cardano-mainnet.blockfrost.io/api/v0/txs/<txHash>/utxos" \
+  "${BLOCKFROST_URL%/}/txs/<txHash>/utxos" \
   | jq '.outputs[] | select(.output_index==<index>) | .reference_script_hash'
 ```
 
